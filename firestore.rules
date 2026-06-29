@@ -1,0 +1,198 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function userExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function getUserOrgId() {
+      return getUserData().organizationId;
+    }
+
+    // Check if the user belongs to the organization specified in the resource
+    function belongsToOrg(orgId) {
+      // Must check userExists() before calling getUserOrgId() to avoid crash
+      return isAuthenticated() && userExists() && getUserOrgId() == orgId;
+    }
+
+    // Check if the resource being read/written belongs to the user's organization
+    function isResourceInUserOrg(resourceData) {
+      return belongsToOrg(resourceData.organizationId);
+    }
+
+    // Check if the current user is an admin
+    function isAdmin() {
+      return isAuthenticated() && userExists() && getUserData().role == 'admin';
+    }
+
+    // Check if the current user is a SUPER admin
+    function isSuperAdmin() {
+      return isAuthenticated() && userExists() && getUserData().role == 'super_admin';
+    }
+
+    // Check if the current user is a Stock Keeper
+    function isStockKeeper() {
+      return isAuthenticated() && userExists() && getUserData().role == 'stockkeeper';
+    }
+
+    // Check if the current user is a Manager
+    function isManager() {
+      return isAuthenticated() && userExists() && getUserData().role == 'manager';
+    }
+
+    // --- Collection Rules ---
+
+    // Users Collection
+    // Users can read/write their own profile
+    // Users can read other users in their organization
+    match /users/{userId} {
+      allow read: if isAuthenticated() && (
+        request.auth.uid == userId ||
+        isSuperAdmin() ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && belongsToOrg(resource.data.organizationId))
+      );
+      allow create: if isAuthenticated() && request.auth.uid == userId; // Users create their own profile on signup
+      allow update: if isAuthenticated() && (
+        request.auth.uid == userId ||
+        ((isAdmin() || isManager()) && belongsToOrg(resource.data.organizationId))
+      );
+      allow delete: if isAuthenticated() && (
+        request.auth.uid == userId || // Users can delete themselves
+        ((isAdmin() || isManager()) && belongsToOrg(resource.data.organizationId))
+      );
+    }
+
+    // Organizations Collection
+    // Users can read their own organization
+    // Allow creation during signup (before user profile exists)
+    match /organizations/{orgId} {
+      allow create: if isAuthenticated(); // Allow creation during signup
+      allow read: if isAuthenticated() && (
+        // Allow if user owns the organization
+        resource.data.ownerId == request.auth.uid ||
+        // Allow super admin
+        isSuperAdmin() ||
+        // Or if user belongs to the organization (requires user profile to exist)
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.organizationId == orgId)
+      );
+      allow update: if isAuthenticated() && (
+        resource.data.ownerId == request.auth.uid ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && belongsToOrg(orgId))
+      );
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid; // Allow owner to delete their organization
+    }
+
+
+    // Products
+    match /products/{productId} {
+      allow read: if isAuthenticated() && isResourceInUserOrg(resource.data);
+      allow create: if isAuthenticated() && belongsToOrg(request.resource.data.organizationId);
+      allow update: if isAuthenticated() && isResourceInUserOrg(resource.data) && belongsToOrg(request.resource.data.organizationId);
+      allow delete: if (isAdmin() || isStockKeeper() || isManager()) && isResourceInUserOrg(resource.data);
+    }
+
+    // Customers
+    match /customers/{customerId} {
+      allow read: if isAuthenticated() && (resource == null || isResourceInUserOrg(resource.data));
+      allow create: if isAuthenticated() && belongsToOrg(request.resource.data.organizationId);
+      allow update: if isAuthenticated() && isResourceInUserOrg(resource.data) && belongsToOrg(request.resource.data.organizationId);
+      allow delete: if isAuthenticated() && isResourceInUserOrg(resource.data);
+    }
+
+    // Sales
+    match /sales/{saleId} {
+      allow read: if isAuthenticated() && (isResourceInUserOrg(resource.data) || isSuperAdmin());
+      allow create: if isAuthenticated() && belongsToOrg(request.resource.data.organizationId);
+      allow update: if isAuthenticated() && isResourceInUserOrg(resource.data) && belongsToOrg(request.resource.data.organizationId);
+      allow delete: if (isAdmin() || isManager()) && isResourceInUserOrg(resource.data);
+    }
+
+    // Branches
+    match /branches/{branchId} {
+      allow read: if isAuthenticated() && isResourceInUserOrg(resource.data);
+      allow create: if isAuthenticated() && belongsToOrg(request.resource.data.organizationId);
+      allow update: if isAuthenticated() && isResourceInUserOrg(resource.data) && belongsToOrg(request.resource.data.organizationId);
+      allow delete: if (isAdmin() || isManager()) && isResourceInUserOrg(resource.data);
+    }
+
+    // Categories
+    match /categories/{categoryId} {
+      allow read: if isAuthenticated() && isResourceInUserOrg(resource.data);
+      allow create: if isAuthenticated() && belongsToOrg(request.resource.data.organizationId);
+      allow update: if isAuthenticated() && isResourceInUserOrg(resource.data) && belongsToOrg(request.resource.data.organizationId);
+      allow delete: if (isAdmin() || isStockKeeper() || isManager()) && isResourceInUserOrg(resource.data);
+    }
+
+    match /stockTransactions/{transactionId} {
+      allow read: if isAuthenticated() && isResourceInUserOrg(resource.data);
+      allow create: if isAuthenticated() && belongsToOrg(request.resource.data.organizationId);
+      allow delete: if (isAdmin() || isManager()) && isResourceInUserOrg(resource.data);
+    }
+
+    // Kitchens (Management)
+    match /kitchens/{kitchenId} {
+      allow read: if isAuthenticated() && (resource == null || isResourceInUserOrg(resource.data));
+      allow create: if isAuthenticated() && belongsToOrg(request.resource.data.organizationId);
+      allow update: if isAuthenticated() && isResourceInUserOrg(resource.data) && belongsToOrg(request.resource.data.organizationId);
+      allow delete: if (isAdmin() || isManager()) && isResourceInUserOrg(resource.data);
+    }
+
+    // --- SUPER ADMIN GLOBAL READ (Optional override) ---
+    // Instead of modifying every rule above, we could ideally use a recursive match
+    // but explicit updates are safer. 
+    // Just ensure isSuperAdmin() is checked where needed.
+    // For simplicity, we added it to users and organizations primarily.
+    // If Super Admin needs to see products/sales of other orgs, we update here:
+    
+    // Example for Products (Global Read for Super Admin)
+    // match /products/{productId} {
+    //   allow read: if isAuthenticated() && (isResourceInUserOrg(resource.data) || isSuperAdmin());
+    //   ...
+    // }
+    //
+    // I will defer updating ALL collections for now until specifically requested or needed for charts.
+    // The proposal mentioned revenue (Sales). Let's update Sales.
+
+
+    // Kitchen Orders
+    // Allow read/update/create for any authenticated user in the organization (simplifies role checks)
+    // We rely on frontend logic to filter views (Kitchen View vs Waiter View)
+    match /kitchenOrders/{orderId} {
+      allow read: if isAuthenticated() && isResourceInUserOrg(resource.data);
+      allow create: if isAuthenticated() && belongsToOrg(request.resource.data.organizationId);
+      allow update: if isAuthenticated() && isResourceInUserOrg(resource.data) && belongsToOrg(request.resource.data.organizationId);
+      allow delete: if (isAdmin() || isManager()) && isResourceInUserOrg(resource.data);
+    }
+
+    // Attendance Records
+    match /attendance/{recordId} {
+      allow read: if isAuthenticated() && (isResourceInUserOrg(resource.data) || isSuperAdmin());
+      allow create: if isAuthenticated() && belongsToOrg(request.resource.data.organizationId);
+      allow update: if (isAdmin() || isManager()) && isResourceInUserOrg(resource.data) && belongsToOrg(request.resource.data.organizationId);
+      allow delete: if (isAdmin() || isManager()) && isResourceInUserOrg(resource.data);
+    }
+
+    // Sales (Override for Super Admin)
+    
+    // System Commands (Global Force Update)
+    match /system/{document=**} {
+      allow read: if true; // Public read is safe for update signals (avoids startup race conditions)
+      allow write: if isSuperAdmin();
+    }
+
+
+  }
+}

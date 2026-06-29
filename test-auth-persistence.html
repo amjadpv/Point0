@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Firebase Auth Persistence Test</title>
+</head>
+<body>
+    <h1>Firebase Auth Persistence Test</h1>
+    <div id="status">Checking...</div>
+    <button id="login">Login Test User</button>
+    <button id="logout">Logout</button>
+    <button id="check">Check Auth State</button>
+    
+    <script type="module">
+        import { auth } from './src/config/firebase.ts';
+        import { signInWithEmailAndPassword, signOut, onAuthStateChanged } from 'firebase/auth';
+        
+        const statusDiv = document.getElementById('status');
+        
+        // Monitor auth state
+        onAuthStateChanged(auth, (user) => {
+            if (user) {
+                statusDiv.innerHTML = `✅ Logged in as: ${user.email}<br>UID: ${user.uid}`;
+                console.log('Auth state: Logged in', user);
+            } else {
+                statusDiv.innerHTML = '❌ Not logged in';
+                console.log('Auth state: Not logged in');
+            }
+        });
+        
+        // Login button
+        document.getElementById('login').addEventListener('click', async () => {
+            try {
+                const result = await signInWithEmailAndPassword(auth, 'test@example.com', 'password123');
+                console.log('Login successful:', result.user);
+                alert('Login successful! Now refresh the page to test persistence.');
+            } catch (error) {
+                console.error('Login error:', error);
+                alert('Login failed: ' + error.message);
+            }
+        });
+        
+        // Logout button
+        document.getElementById('logout').addEventListener('click', async () => {
+            try {
+                await signOut(auth);
+                console.log('Logout successful');
+                alert('Logged out');
+            } catch (error) {
+                console.error('Logout error:', error);
+            }
+        });
+        
+        // Check button
+        document.getElementById('check').addEventListener('click', () => {
+            console.log('Current user:', auth.currentUser);
+            console.log('LocalStorage keys:', Object.keys(localStorage).filter(k => k.includes('firebase')));
+            alert('Check console for details');
+        });
+    </script>
+</body>
+</html>
